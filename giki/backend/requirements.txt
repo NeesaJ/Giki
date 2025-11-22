@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+beautifulsoup4
+requests
+google-generativeai
+python-dotenv
+# sqlite3 is included with Python stdlib, no need to install separately

@@ -1,0 +1,14 @@
+# Node modules
+frontend/node_modules/
+
+# Build output
+frontend/dist/
+
+# Python cache
+backend/__pycache__/
+
+# Secret/environment
+.env
+
+# SQLite DB files
+backend/*.db
