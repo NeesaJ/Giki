@@ -1,118 +1,123 @@
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-import os
+from pydantic import BaseModel
 from dotenv import load_dotenv
+import os
+import google.generativeai as genai
 
 from database import init_db, is_cache_populated, get_article_count, save_articles, clear_cache
 from scraper import scrape_minecraft_wiki_full
 from rag import retrieve_relevant_chunks, prepare_gemini_context
 
-import google.generativeai as genai
-
 load_dotenv()
-
-GENAI_API_KEY = os.getenv("GEMINI_API_KEY")
-if not GENAI_API_KEY:
-    print("\u26a0\ufe0f  No Gemini API key in .env! Gemini calls will fail.")
-genai.configure(api_key=GENAI_API_KEY)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+if GEMINI_API_KEY:
+    genai.configure(api_key=GEMINI_API_KEY)
 
 app = FastAPI()
 
-# Enable CORS for frontend
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+# Pydantic model for request validation
+class QuestionRequest(BaseModel):
+    question: str
 
 @app.on_event("startup")
 def startup():
-    """Initialize database on startup."""
     init_db()
-    if not is_cache_populated():
-        print("\u26a0\ufe0f  Database is empty! Call POST /scrape to populate wiki data.")
-    else:
-        count = get_article_count()
-        print(f"\u2705 Database loaded with {count} articles.")
 
 @app.get("/ping")
 def ping():
-    """Test endpoint for server health."""
     return {"status": "ok"}
 
 @app.get("/status")
 def status():
-    """Check if SQLite wiki cache is populated."""
     populated = is_cache_populated()
     count = get_article_count() if populated else 0
-    return {
-        "cache_populated": populated,
-        "article_count": count,
-        "message": "Ready to answer questions" if populated else "Database empty - run /scrape first"
-    }
+    return {"cache_populated": populated, "article_count": count}
 
 @app.post("/scrape")
 def trigger_scrape():
-    """Manually trigger wiki scraping (one-time use)."""
-    if is_cache_populated():
-        return {"message": "Database already populated. Use /clear if you want to re-scrape."}
-    print("\ud83d\udd04 Starting Minecraft wiki scrape...")
-    articles = scrape_minecraft_wiki_full()
-    save_articles(articles)
-    print(f"\u2705 Scraping complete! Saved {len(articles)} articles.")
-    return {
-        "success": True,
-        "articles_scraped": len(articles),
-        "message": "Wiki data cached successfully"
-    }
+    try:
+        if is_cache_populated():
+            return {"message": "Database already populated"}
+        articles = scrape_minecraft_wiki_full()
+        if not articles:
+            return {"success": False, "articles_scraped": 0}
+        save_articles(articles)
+        return {"success": True, "articles_scraped": len(articles), "articles_in_db": get_article_count()}
+    except Exception as e:
+        return {"success": False, "message": str(e)}
 
 @app.post("/clear")
 def clear_database():
-    """Clear out cached articles for fresh re-scrape."""
     clear_cache()
     return {"message": "Database cleared"}
 
+@app.get("/list-models")
+def list_available_models():
+    try:
+        models = genai.list_models()
+        available = []
+        for m in models:
+            available.append({
+                "name": m.name,
+                "display_name": m.display_name,
+                "supported_methods": m.supported_generation_methods
+            })
+        return {"models": available}
+    except Exception as e:
+        return {"error": str(e)}
+
 @app.post("/ask")
-def ask_question(request: Request):
-    """
-    Answer Minecraft questions using cached wiki data + Gemini.
-    Request: {"question": "how do I craft a diamond pickaxe?"}
-    """
-    payload = None
-    try:
-        payload = request.json() if hasattr(request, 'json') else None
-    except Exception:
-        pass
+def ask_question(data: QuestionRequest):
+    print("=" * 50)
+    print("RECEIVED REQUEST")
+    print(f"Data object: {data}")
+    print(f"Question attribute: {data.question}")
+    print(f"Question value: '{data.question}'")
+    print(f"Question type: {type(data.question)}")
+    print("=" * 50)
     
-    import json
-    if not payload:
-        try:
-            payload = json.loads(request.body().decode("utf-8"))
-        except Exception:
-            raise HTTPException(status_code=400, detail="Malformed JSON request.")
-    question = (payload or {}).get("question")
-    if not question:
-        raise HTTPException(status_code=400, detail="Missing 'question' field.")
+    question = data.question
+    
+    if not question or not question.strip():
+        print("ERROR: Question is empty or None")
+        raise HTTPException(status_code=400, detail="Missing question")
+    
+    print(f"✓ Question validated: {question}")
+    
     if not is_cache_populated():
-        raise HTTPException(status_code=400, detail="Database empty - run /scrape first.")
-    # 1. Retrieval
+        print("ERROR: Database is empty")
+        raise HTTPException(status_code=400, detail="Database empty")
+    
+    print("✓ Database is populated")
+    
     chunks = retrieve_relevant_chunks(question, top_k=5)
+    print(f"✓ Retrieved {len(chunks) if chunks else 0} chunks")
+    
     if not chunks:
-        raise HTTPException(status_code=404, detail="No relevant wiki content found.")
-    # 2. Format for Gemini
+        print("ERROR: No chunks found")
+        raise HTTPException(status_code=404, detail="No content found")
+    
     context = prepare_gemini_context(chunks)
-    # 3. Call Gemini
-    prompt = f"""You are a Minecraft expert assistant. Answer the user's question using ONLY the information from the Minecraft wiki provided below. Be concise and accurate.\n\nWiki Context:\n{context}\n\nUser Question: {question}\n\nAnswer:"""
+    print(f"✓ Context prepared (length: {len(context)})")
+    
+    prompt = f"You are a Minecraft expert. Answer using this context:\n\n{context}\n\nQuestion: {question}\n\nAnswer:"
+    print(f"✓ Prompt created")
+    
     try:
-        model = genai.GenerativeModel("gemini-2.0-flash-exp")
+        print("Calling Gemini API...")
+        model = genai.GenerativeModel("models/gemini-2.5-flash")
         response = model.generate_content(prompt)
         answer = response.text
+        print(f"✓ Gemini response received (length: {len(answer)})")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Gemini API error: {e}")
-    # 4. Return answer and sources
+        print(f"ERROR in Gemini API: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    
     sources = [chunk["url"] for chunk in chunks]
-    return {
-        "answer": answer,
-        "sources": list(set(sources))
-    }
+    print(f"✓ Returning answer with {len(sources)} sources")
+    print("=" * 50)
+    
+    return {"answer": answer, "sources": list(set(sources))}

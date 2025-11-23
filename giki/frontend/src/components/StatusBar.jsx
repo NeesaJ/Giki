@@ -8,10 +8,21 @@ export default function StatusBar({ status, apiUrl, onScrapeComplete }) {
     try {
       const res = await fetch(`${apiUrl}/scrape`, { method: 'POST' });
       const data = await res.json();
-      alert(`Scraped ${data.articles_scraped} articles!`);
-      onScrapeComplete();
+      if (!res.ok) {
+        throw new Error(data.message || `HTTP ${res.status}`);
+      }
+      if (data.success) {
+        alert(`✅ Scraped ${data.articles_scraped} articles!`);
+        onScrapeComplete();
+      } else {
+        alert(`⚠️ ${data.message || 'Scraping completed with issues'}`);
+        if (data.articles_scraped > 0) {
+          onScrapeComplete();
+        }
+      }
     } catch (err) {
-      alert('Scraping failed: ' + err.message);
+      console.error('Scraping error:', err);
+      alert('❌ Scraping failed: ' + err.message);
     } finally {
       setScraping(false);
     }

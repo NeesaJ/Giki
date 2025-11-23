@@ -9,24 +9,43 @@ export default function ChatInterface({ apiUrl }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!input.trim()) return;
+
     const userMessage = { sender: 'user', text: input };
     setMessages(prev => [...prev, userMessage]);
+    const question = input; // Save before clearing
     setInput('');
     setLoading(true);
+
     try {
+      console.log('Sending question:', question); // Debug log
+      
       const res = await fetch(`${apiUrl}/ask`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: input })
+        headers: { 
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ question: question })
       });
+      
+      console.log('Response status:', res.status); // Debug log
+      
+      if (!res.ok) {
+        const errorData = await res.json();
+        throw new Error(errorData.detail || 'Request failed');
+      }
+      
       const data = await res.json();
+      console.log('Response data:', data); // Debug log
+      
       const botMessage = {
         sender: 'bot',
         text: data.answer,
         sources: data.sources
       };
+      
       setMessages(prev => [...prev, botMessage]);
     } catch (err) {
+      console.error('Error:', err); // Debug log
       setMessages(prev => [...prev, {
         sender: 'bot',
         text: 'Error: ' + err.message,
@@ -44,16 +63,19 @@ export default function ChatInterface({ apiUrl }) {
         {messages.length === 0 && (
           <div className="text-center text-gray-500 mt-20">
             <p className="text-xl">Ask me anything about Minecraft!</p>
-            <p className="text-sm mt-2">Try: \"How do I craft a diamond pickaxe?\"</p>
+            <p className="text-sm mt-2">Try: "How do I craft a diamond pickaxe?"</p>
           </div>
         )}
+        
         {messages.map((msg, i) => (
           <Message key={i} message={msg} />
         ))}
+        
         {loading && (
           <div className="text-gray-400 animate-pulse">Thinking...</div>
         )}
       </div>
+
       {/* Input form */}
       <form onSubmit={handleSubmit} className="bg-gray-700 p-4 rounded-b-lg flex gap-2">
         <input

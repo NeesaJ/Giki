@@ -6,8 +6,13 @@
     <title>Giki - Minecraft Wiki Chatbot</title>
     <!-- TODO: Add Minecraft-inspired favicon and meta tags -->
   </head>
-  <body class="bg-green-900 text-white font-mono">
-    <div id="root"></div>
-    <!-- Vite injects JS bundle here -->
+  <body style="margin: 0; padding: 0;">
+    <div id="root" style="min-height: 100vh; background-color: #111827; color: white;">
+      <div style="padding: 20px; text-align: center;">
+        <p>Loading Giki...</p>
+        <p style="font-size: 12px; color: #888;">If you see this for more than 2 seconds, React may not be loading.</p>
+      </div>
+    </div>
+    <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
